@@ -21,8 +21,25 @@
     assign has_quantity_rules = true
   endif
 
-  assign has_volume_pricing = false
+  assign has_native_volume_pricing = false
   if variant.quantity_price_breaks.size > 0
+    assign has_native_volume_pricing = true
+  endif
+
+  assign use_tiered_pricing = false
+  assign price_breaks = variant.quantity_price_breaks
+  unless has_native_volume_pricing
+    assign tiered_discount = variant.metafields.tiered_pricing.rules.value.discounts.first
+    assign tiered_discount_type = tiered_discount.discountType
+    assign valid_discount_types = 'percentage,amount_off,fixed_price' | split: ','
+    if tiered_discount.breaks.size > 0 and valid_discount_types contains tiered_discount_type
+      assign price_breaks = tiered_discount.breaks | sort: 'minimumQuantity'
+      assign use_tiered_pricing = true
+    endif
+  endunless
+
+  assign has_volume_pricing = false
+  if price_breaks.size > 0
     assign has_volume_pricing = true
   endif
 
@@ -92,39 +109,54 @@
 
         {%- if has_volume_pricing -%}
           <div class="volume-pricing-info__table">
-            {%- assign min_qty = variant.quantity_rule.min | default: 1 -%}
-            {%- assign first_break = variant.quantity_price_breaks.first.minimum_quantity -%}
+            {%- unless use_tiered_pricing -%}
+              {%- assign min_qty = variant.quantity_rule.min | default: 1 -%}
+              {%- assign first_break = price_breaks.first.minimum_quantity -%}
 
-            <div
-              class="volume-pricing-info__row{% if current_quantity >= min_qty and current_quantity < first_break %} volume-pricing-info__row--active{% endif %}"
-              data-quantity="{{ min_qty }}"
-            >
-              <span class="volume-pricing-info__quantity">{{ min_qty }}+</span>
-              {%- capture price_text -%}{%- if use_currency -%}{{ variant.price | money_with_currency | strip }}/{{ 'content.each_abbreviation' | t }}{%- else -%}{{ variant.price | money | strip }}/{{ 'content.each_abbreviation' | t }}{%- endif -%}{%- endcapture -%}
-              <span class="volume-pricing-info__price"
-                ><span class="volume-pricing-info__checkmark">{{- 'icon-checkmark.svg' | inline_asset_content -}}</span>
-                {{- price_text | strip -}}
-              </span>
-            </div>
+              <div
+                class="volume-pricing-info__row{% if current_quantity >= min_qty and current_quantity < first_break %} volume-pricing-info__row--active{% endif %}"
+                data-quantity="{{ min_qty }}"
+              >
+                <span class="volume-pricing-info__quantity">{{ min_qty }}+</span>
+                {%- capture price_text -%}{%- if use_currency -%}{{ variant.price | money_with_currency | strip }}/{{ 'content.each_abbreviation' | t }}{%- else -%}{{ variant.price | money | strip }}/{{ 'content.each_abbreviation' | t }}{%- endif -%}{%- endcapture -%}
+                <span class="volume-pricing-info__price"
+                  ><span class="volume-pricing-info__checkmark">{{- 'icon-checkmark.svg' | inline_asset_content -}}</span>
+                  {{- price_text | strip -}}
+                </span>
+              </div>
+            {%- endunless -%}
 
-            {%- for price_break in variant.quantity_price_breaks -%}
-              {%- assign next_tier = variant.quantity_price_breaks[forloop.index].minimum_quantity -%}
-              {%- assign is_last = forloop.last -%}
-              {%- assign is_active = false -%}
-              {%- if is_last -%}
-                {%- if current_quantity >= price_break.minimum_quantity -%}
-                  {%- assign is_active = true -%}
-                {%- endif -%}
-              {%- elsif current_quantity >= price_break.minimum_quantity and current_quantity < next_tier -%}
-                {%- assign is_active = true -%}
-              {%- endif -%}
+            {%- for price_break in price_breaks -%}
+              {%- liquid
+                assign break_min_qty = price_break.minimum_quantity
+                assign break_unit_price = price_break.price
+                assign next_tier = price_breaks[forloop.index].minimum_quantity
+                if use_tiered_pricing
+                  assign break_min_qty = price_break.minimumQuantity
+                  assign next_tier = price_breaks[forloop.index].minimumQuantity
+                  capture unit_price_capture
+                    render 'tiered-pricing-unit-price', discount_type: tiered_discount_type, value: price_break.value, base_price: variant.price
+                  endcapture
+                  assign break_unit_price = unit_price_capture | plus: 0
+                endif
+
+                assign is_last = forloop.last
+                assign is_active = false
+                if is_last
+                  if current_quantity >= break_min_qty
+                    assign is_active = true
+                  endif
+                elsif current_quantity >= break_min_qty and current_quantity < next_tier
+                  assign is_active = true
+                endif
+              -%}
 
               <div
                 class="volume-pricing-info__row{% if is_active %} volume-pricing-info__row--active{% endif %}"
-                data-quantity="{{ price_break.minimum_quantity }}"
+                data-quantity="{{ break_min_qty }}"
               >
-                <span class="volume-pricing-info__quantity">{{ price_break.minimum_quantity }}+</span>
-                {%- capture price_text -%}{%- if use_currency -%}{{ price_break.price | money_with_currency | strip }}/{{ 'content.each_abbreviation' | t }}{%- else -%}{{ price_break.price | money | strip }}/{{ 'content.each_abbreviation' | t }}{%- endif -%}{%- endcapture -%}
+                <span class="volume-pricing-info__quantity">{{ break_min_qty }}+</span>
+                {%- capture price_text -%}{%- if use_currency -%}{{ break_unit_price | money_with_currency | strip }}/{{ 'content.each_abbreviation' | t }}{%- else -%}{{ break_unit_price | money | strip }}/{{ 'content.each_abbreviation' | t }}{%- endif -%}{%- endcapture -%}
                 <span class="volume-pricing-info__price"
                   ><span class="volume-pricing-info__checkmark">
                     {{- 'icon-checkmark.svg' | inline_asset_content -}}

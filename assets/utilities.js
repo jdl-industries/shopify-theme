@@ -161,6 +161,41 @@ export function fetchConfig(type = 'json', config = {}) {
 }
 
 /**
+ * Serializes cart-mutating operations (add/change/update) so independently
+ * triggered flows -- e.g. a PDP add-to-cart request and a cart-drawer quantity
+ * change -- can't have their fetch+morph cycles interleave. Both `CartAddEvent`
+ * and `CartUpdateEvent` share the same `cart:update` event name, so components
+ * listening for one will also react to the other; without this queue, two cart
+ * mutations fired close together can race the server (which doesn't serialize
+ * concurrent writes to the same cart) and leave the cart drawer's DOM morphed
+ * from an inconsistent response.
+ *
+ * @type {Promise<unknown>}
+ */
+let cartMutationQueue = Promise.resolve();
+
+/**
+ * Queues a cart-mutating task to run after all previously queued cart
+ * mutations have settled (succeeded or failed), so at most one is ever
+ * in flight at a time.
+ *
+ * @template T
+ * @param {() => Promise<T>} task - The cart mutation to run (fetch + response handling)
+ * @returns {Promise<T>} Resolves/rejects with the task's own outcome
+ */
+export function queueCartMutation(task) {
+  const result = cartMutationQueue.then(task, task);
+  // Keep the queue moving even if this task fails -- callers still see the
+  // real rejection via `result`, but one failed mutation shouldn't wedge
+  // every cart action behind it forever.
+  cartMutationQueue = result.then(
+    () => {},
+    () => {}
+  );
+  return result;
+}
+
+/**
  * Creates a debounced function that delays calling the provided function (fn)
  * until after wait milliseconds have elapsed since the last time
  * the debounced function was invoked. The returned function has a .cancel()

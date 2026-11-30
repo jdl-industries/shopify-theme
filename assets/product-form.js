@@ -1,5 +1,5 @@
 import { Component } from '@theme/component';
-import { fetchConfig, preloadImage, onAnimationEnd, yieldToMainThread } from '@theme/utilities';
+import { fetchConfig, preloadImage, onAnimationEnd, yieldToMainThread, queueCartMutation } from '@theme/utilities';
 import { ThemeEvents, CartAddEvent, CartErrorEvent, CartUpdateEvent, VariantUpdateEvent } from '@theme/events';
 import { cartPerformance } from '@theme/performance';
 import { morph } from '@theme/morph';
@@ -356,14 +356,15 @@ class ProductFormComponent extends Component {
 
     const fetchCfg = fetchConfig('javascript', { body: formData });
 
-    fetch(Theme.routes.cart_add_url, {
-      ...fetchCfg,
-      headers: {
-        ...fetchCfg.headers,
-        Accept: 'text/html',
-      },
-    })
-      .then((response) => response.json())
+    queueCartMutation(() =>
+      fetch(Theme.routes.cart_add_url, {
+        ...fetchCfg,
+        headers: {
+          ...fetchCfg.headers,
+          Accept: 'text/html',
+        },
+      })
+        .then((response) => response.json())
       .then(async (response) => {
         if (response.status) {
           this.dispatchEvent(
@@ -442,12 +443,13 @@ class ProductFormComponent extends Component {
           );
         }
       })
-      .catch((error) => {
-        console.error(error);
-      })
-      .finally(() => {
-        cartPerformance.measureFromEvent('add:user-action', event);
-      });
+        .catch((error) => {
+          console.error(error);
+        })
+        .finally(() => {
+          cartPerformance.measureFromEvent('add:user-action', event);
+        })
+    );
   }
 
   /**

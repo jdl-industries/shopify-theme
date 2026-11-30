@@ -94,16 +94,43 @@
                     assign has_quantity_rules = true
                   endif
 
-                  assign has_volume_pricing = false
+                  assign has_native_volume_pricing = false
                   if variant.quantity_price_breaks.size > 0
+                    assign has_native_volume_pricing = true
+                  endif
+
+                  assign use_tiered_pricing = false
+                  assign price_breaks = variant.quantity_price_breaks
+                  unless has_native_volume_pricing
+                    assign tiered_discount = variant.metafields.tiered_pricing.rules.value.discounts.first
+                    assign tiered_discount_type = tiered_discount.discountType
+                    assign valid_discount_types = 'percentage,amount_off,fixed_price' | split: ','
+                    if tiered_discount.breaks.size > 0 and valid_discount_types contains tiered_discount_type
+                      assign price_breaks = tiered_discount.breaks | sort: 'minimumQuantity'
+                      assign use_tiered_pricing = true
+                    endif
+                  endunless
+
+                  assign has_volume_pricing = false
+                  if price_breaks.size > 0
                     assign has_volume_pricing = true
                   endif
 
                   assign display_price = variant.price
                   if has_volume_pricing and variant_cart_quantity > 0
-                    for price_break in variant.quantity_price_breaks
-                      if variant_cart_quantity >= price_break.minimum_quantity
-                        assign display_price = price_break.price
+                    for price_break in price_breaks
+                      assign break_min_qty = price_break.minimum_quantity
+                      assign break_unit_price = price_break.price
+                      if use_tiered_pricing
+                        assign break_min_qty = price_break.minimumQuantity
+                        capture unit_price_capture
+                          render 'tiered-pricing-unit-price', discount_type: tiered_discount_type, value: price_break.value, base_price: variant.price
+                        endcapture
+                        assign break_unit_price = unit_price_capture | plus: 0
+                      endif
+
+                      if variant_cart_quantity >= break_min_qty
+                        assign display_price = break_unit_price
                       endif
                     endfor
                   endif

@@ -1,0 +1,39 @@
+{%- doc -%}
+  Computes the per-unit price (in cents) for one break of the tiered-pricing
+  app's discount config (variant metafield tiered_pricing.rules). Returns a
+  single number as plain text, since render/capture can only hand a scalar
+  back to the caller -- Liquid snippets can't return arrays/hashes.
+
+  fixed_price breaks store an absolute per-unit price, not a discount
+  amount -- handled as its own case rather than falling through the
+  amount_off/percentage math, since getting that backwards is an easy
+  mistake.
+
+  @param {string} discount_type - "percentage" | "amount_off" | "fixed_price"
+  @param {string} value - the break's raw value (always a decimal string)
+  @param {number} base_price - variant.price, in cents
+
+  @example
+  {% capture unit_price_cents %}
+    {% render 'tiered-pricing-unit-price', discount_type: discount_type, value: price_break.value, base_price: variant.price %}
+  {% endcapture %}
+  {{ unit_price_cents | plus: 0 | money }}
+{%- enddoc -%}
+{%- liquid
+  assign unit_price_cents = -1
+
+  case discount_type
+    when 'percentage'
+      assign pct = value | plus: 0 | at_least: 0 | at_most: 100
+      assign multiplier = 100 | minus: pct
+      assign unit_price_cents = base_price | times: multiplier | divided_by: 100.0 | round
+    when 'amount_off'
+      assign amount_cents = value | times: 100 | round
+      assign unit_price_cents = base_price | minus: amount_cents
+    when 'fixed_price'
+      assign unit_price_cents = value | times: 100 | round
+  endcase
+
+  assign unit_price_cents = unit_price_cents | at_least: 0
+-%}
+{{- unit_price_cents -}}

@@ -1,5 +1,12 @@
 import { Component } from '@theme/component';
-import { fetchConfig, debounce, onAnimationEnd, prefersReducedMotion, resetShimmer } from '@theme/utilities';
+import {
+  fetchConfig,
+  debounce,
+  onAnimationEnd,
+  prefersReducedMotion,
+  resetShimmer,
+  queueCartMutation,
+} from '@theme/utilities';
 import { morphSection, sectionRenderer } from '@theme/section-renderer';
 import {
   ThemeEvents,
@@ -136,7 +143,8 @@ class CartItemsComponent extends Component {
 
     cartTotal?.shimmer();
 
-    fetch(`${Theme.routes.cart_change_url}`, fetchConfig('json', { body }))
+    queueCartMutation(() =>
+      fetch(`${Theme.routes.cart_change_url}`, fetchConfig('json', { body }))
       .then((response) => {
         return response.text();
       })
@@ -180,7 +188,8 @@ class CartItemsComponent extends Component {
       .finally(() => {
         this.#enableCartItems();
         cartPerformance.measureFromMarker(cartPerformaceUpdateMarker);
-      });
+      })
+    );
   }
 
   /**

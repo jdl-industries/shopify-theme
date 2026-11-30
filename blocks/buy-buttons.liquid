@@ -177,7 +177,25 @@
             </div>
           {%- endif -%}
 
-          {%- if product.quantity_price_breaks_configured? and variant.quantity_price_breaks.size > 0 -%}
+          {%- liquid
+            assign has_native_volume_pricing = false
+            if product.quantity_price_breaks_configured? and variant.quantity_price_breaks.size > 0
+              assign has_native_volume_pricing = true
+            endif
+
+            assign use_tiered_pricing = false
+            assign price_breaks = variant.quantity_price_breaks
+            unless has_native_volume_pricing
+              assign tiered_discount = variant.metafields.tiered_pricing.rules.value.discounts.first
+              assign tiered_discount_type = tiered_discount.discountType
+              assign valid_discount_types = 'percentage,amount_off,fixed_price' | split: ','
+              if tiered_discount.breaks.size > 0 and valid_discount_types contains tiered_discount_type
+                assign price_breaks = tiered_discount.breaks | sort: 'minimumQuantity'
+                assign use_tiered_pricing = true
+              endif
+            endunless
+          -%}
+          {%- if price_breaks.size > 0 -%}
             {%- liquid
               assign use_currency = settings.currency_code_enabled_product_pages
             -%}
@@ -188,77 +206,112 @@
             >
               <span class="volume-pricing__title caption-large">{{ 'content.volume_pricing' | t }}</span>
               <div class="volume-pricing__table">
-                <div class="volume-pricing__row volume-pricing__row--even">
-                  <span>{{ variant.quantity_rule.min }}+</span>
-                  <span>
-                    {%- if use_currency -%}
-                      {{- variant.price | money_with_currency | strip -}}
-                    {%- else -%}
-                      {{- variant.price | money | strip -}}
-                    {%- endif -%}
-                    /{{ 'content.each_abbreviation' | t -}}
-                  </span>
-                </div>
-                {%- for price_break in variant.quantity_price_breaks limit: 2 -%}
-                  {%- liquid
-                    assign row_index = forloop.index
-                    if row_index == 1
-                      assign row_class = 'volume-pricing__row volume-pricing__row--odd'
-                    else
-                      assign row_class = 'volume-pricing__row volume-pricing__row--even'
-                    endif
-                  -%}
-                  <div class="{{ row_class }}">
-                    <span>{{ price_break.minimum_quantity }}+</span>
+                {%- if use_tiered_pricing -%}
+                  {%- # App-sourced discount breaks: no synthetic "base price" row -%}
+                  {%- # (the breaks already describe the full tier structure), and -%}
+                  {%- # few enough tiers in practice that the show-more/less toggle -%}
+                  {%- # used for the native catalog table isn't needed here. -%}
+                  {%- for price_break in price_breaks -%}
+                    {%- liquid
+                      assign row_index = forloop.index
+                      assign row_parity = row_index | modulo: 2
+                      if row_parity == 1
+                        assign row_class = 'volume-pricing__row volume-pricing__row--odd'
+                      else
+                        assign row_class = 'volume-pricing__row volume-pricing__row--even'
+                      endif
+
+                      assign min_qty = price_break.minimumQuantity
+                      capture unit_price_capture
+                        render 'tiered-pricing-unit-price', discount_type: tiered_discount_type, value: price_break.value, base_price: variant.price
+                      endcapture
+                      assign unit_price = unit_price_capture | plus: 0
+                    -%}
+                    <div class="{{ row_class }}">
+                      <span>{{ min_qty }}+</span>
+                      <span>
+                        {%- if use_currency -%}
+                          {{- unit_price | money_with_currency | strip -}}
+                        {%- else -%}
+                          {{- unit_price | money | strip -}}
+                        {%- endif -%}
+                        /{{ 'content.each_abbreviation' | t -}}
+                      </span>
+                    </div>
+                  {%- endfor -%}
+                {%- else -%}
+                  <div class="volume-pricing__row volume-pricing__row--even">
+                    <span>{{ variant.quantity_rule.min }}+</span>
                     <span>
                       {%- if use_currency -%}
-                        {{- price_break.price | money_with_currency | strip -}}
+                        {{- variant.price | money_with_currency | strip -}}
                       {%- else -%}
-                        {{- price_break.price | money | strip -}}
+                        {{- variant.price | money | strip -}}
                       {%- endif -%}
                       /{{ 'content.each_abbreviation' | t -}}
                     </span>
                   </div>
-                {%- endfor -%}
+                  {%- for price_break in price_breaks limit: 2 -%}
+                    {%- liquid
+                      assign row_index = forloop.index
+                      if row_index == 1
+                        assign row_class = 'volume-pricing__row volume-pricing__row--odd'
+                      else
+                        assign row_class = 'volume-pricing__row volume-pricing__row--even'
+                      endif
+                    -%}
+                    <div class="{{ row_class }}">
+                      <span>{{ price_break.minimum_quantity }}+</span>
+                      <span>
+                        {%- if use_currency -%}
+                          {{- price_break.price | money_with_currency | strip -}}
+                        {%- else -%}
+                          {{- price_break.price | money | strip -}}
+                        {%- endif -%}
+                        /{{ 'content.each_abbreviation' | t -}}
+                      </span>
+                    </div>
+                  {%- endfor -%}
 
-                {%- if variant.quantity_price_breaks.size > 2 -%}
-                  <div class="volume-pricing__collapsible-wrapper">
-                    {%- for price_break in variant.quantity_price_breaks offset: 2 -%}
-                      {%- liquid
-                        assign collapsed_index = forloop.index
-                        assign total_index = collapsed_index | plus: 2
-                        assign modulo_result = total_index | modulo: 2
-                        if modulo_result == 1
-                          assign row_class = 'volume-pricing__row volume-pricing__collapsible-row volume-pricing__row--odd'
-                        else
-                          assign row_class = 'volume-pricing__row volume-pricing__collapsible-row volume-pricing__row--even'
-                        endif
-                      -%}
-                      <div class="{{ row_class }}">
-                        <span>{{ price_break.minimum_quantity }}+</span>
-                        <span>
-                          {%- if use_currency -%}
-                            {{- price_break.price | money_with_currency | strip -}}
-                          {%- else -%}
-                            {{- price_break.price | money | strip -}}
-                          {%- endif -%}
-                          /{{ 'content.each_abbreviation' | t -}}
-                        </span>
-                      </div>
-                    {%- endfor -%}
-                  </div>
+                  {%- if price_breaks.size > 2 -%}
+                    <div class="volume-pricing__collapsible-wrapper">
+                      {%- for price_break in price_breaks offset: 2 -%}
+                        {%- liquid
+                          assign collapsed_index = forloop.index
+                          assign total_index = collapsed_index | plus: 2
+                          assign modulo_result = total_index | modulo: 2
+                          if modulo_result == 1
+                            assign row_class = 'volume-pricing__row volume-pricing__collapsible-row volume-pricing__row--odd'
+                          else
+                            assign row_class = 'volume-pricing__row volume-pricing__collapsible-row volume-pricing__row--even'
+                          endif
+                        -%}
+                        <div class="{{ row_class }}">
+                          <span>{{ price_break.minimum_quantity }}+</span>
+                          <span>
+                            {%- if use_currency -%}
+                              {{- price_break.price | money_with_currency | strip -}}
+                            {%- else -%}
+                              {{- price_break.price | money | strip -}}
+                            {%- endif -%}
+                            /{{ 'content.each_abbreviation' | t -}}
+                          </span>
+                        </div>
+                      {%- endfor -%}
+                    </div>
 
-                  <button
-                    type="button"
-                    class="volume-pricing__toggle button-unstyled"
-                    ref="volumePricingToggle"
-                    on:click="/toggleExpanded"
-                  >
-                    <span class="volume-pricing__toggle-text">
-                      <span class="volume-pricing__show-more">+ {{ 'actions.show_more' | t }}</span>
-                      <span class="volume-pricing__show-less">- {{ 'actions.show_less' | t }}</span>
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      class="volume-pricing__toggle button-unstyled"
+                      ref="volumePricingToggle"
+                      on:click="/toggleExpanded"
+                    >
+                      <span class="volume-pricing__toggle-text">
+                        <span class="volume-pricing__show-more">+ {{ 'actions.show_more' | t }}</span>
+                        <span class="volume-pricing__show-less">- {{ 'actions.show_less' | t }}</span>
+                      </span>
+                    </button>
+                  {%- endif -%}
                 {%- endif -%}
               </div>
             </volume-pricing>

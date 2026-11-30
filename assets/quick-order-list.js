@@ -1,6 +1,6 @@
 import { Component } from '@theme/component';
 import { CartAddEvent, QuantitySelectorUpdateEvent, ThemeEvents } from '@theme/events';
-import { debounce, fetchConfig, resetShimmer } from '@theme/utilities';
+import { debounce, fetchConfig, resetShimmer, queueCartMutation } from '@theme/utilities';
 import { morphSection, sectionRenderer } from '@theme/section-renderer';
 
 /**
@@ -210,53 +210,55 @@ class QuickOrderListComponent extends Component {
     this.#abortController = new AbortController();
 
     try {
-      /** @type {Record<string, number>} */
-      const updates = {};
+      await queueCartMutation(async () => {
+        /** @type {Record<string, number>} */
+        const updates = {};
 
-      if (idsToRemove.length > 0) {
-        for (const variantId of idsToRemove) {
-          updates[String(variantId)] = 0;
+        if (idsToRemove.length > 0) {
+          for (const variantId of idsToRemove) {
+            updates[String(variantId)] = 0;
+          }
         }
-      }
 
-      if (Object.keys(updates).length === 0) {
+        if (Object.keys(updates).length === 0) {
+          resetShimmer(this);
+          return;
+        }
+
+        const sectionIds = this.#getSectionIds();
+        const sectionsUrl = new URL(window.location.pathname, window.location.origin);
+        sectionsUrl.searchParams.set('page', this.currentPage.toString());
+
+        const body = JSON.stringify({
+          updates: updates,
+          sections: sectionIds.join(','),
+          sections_url: sectionsUrl.pathname + sectionsUrl.search,
+        });
+
+        const response = await fetch(Theme.routes.cart_update_url, {
+          ...fetchConfig('json', { body }),
+          signal: this.#abortController.signal,
+        });
+
+        const responseText = await response.text();
+        const data = JSON.parse(responseText);
+
         resetShimmer(this);
-        return;
-      }
 
-      const sectionIds = this.#getSectionIds();
-      const sectionsUrl = new URL(window.location.pathname, window.location.origin);
-      sectionsUrl.searchParams.set('page', this.currentPage.toString());
+        if (data.errors) {
+          this.#showErrorMessage(data.errors);
+        } else {
+          this.#updateSectionHTML(data);
+          this.#toggleConfirmationPanel(false);
 
-      const body = JSON.stringify({
-        updates: updates,
-        sections: sectionIds.join(','),
-        sections_url: sectionsUrl.pathname + sectionsUrl.search,
+          document.dispatchEvent(
+            new CartAddEvent(data, this.id, {
+              source: 'quick-order-remove-all',
+              sections: data.sections,
+            })
+          );
+        }
       });
-
-      const response = await fetch(Theme.routes.cart_update_url, {
-        ...fetchConfig('json', { body }),
-        signal: this.#abortController.signal,
-      });
-
-      const responseText = await response.text();
-      const data = JSON.parse(responseText);
-
-      resetShimmer(this);
-
-      if (data.errors) {
-        this.#showErrorMessage(data.errors);
-      } else {
-        this.#updateSectionHTML(data);
-        this.#toggleConfirmationPanel(false);
-
-        document.dispatchEvent(
-          new CartAddEvent(data, this.id, {
-            source: 'quick-order-remove-all',
-            sections: data.sections,
-          })
-        );
-      }
     } catch (error) {
       if (error.name !== 'AbortError') {
         resetShimmer(this);
@@ -305,53 +307,55 @@ class QuickOrderListComponent extends Component {
     this.#abortController = new AbortController();
 
     try {
-      /** @type {Record<string, number>} */
-      const updates = {};
-      updates[variantId] = quantity;
+      await queueCartMutation(async () => {
+        /** @type {Record<string, number>} */
+        const updates = {};
+        updates[variantId] = quantity;
 
-      // Include page parameter in sections URL to maintain pagination state
-      const sectionsUrl = new URL(window.location.pathname, window.location.origin);
-      sectionsUrl.searchParams.set('page', this.currentPage.toString());
+        // Include page parameter in sections URL to maintain pagination state
+        const sectionsUrl = new URL(window.location.pathname, window.location.origin);
+        sectionsUrl.searchParams.set('page', this.currentPage.toString());
 
-      const body = JSON.stringify({
-        updates: updates,
-        sections: this.#getSectionIds().join(','),
-        sections_url: sectionsUrl.pathname + sectionsUrl.search,
-      });
+        const body = JSON.stringify({
+          updates: updates,
+          sections: this.#getSectionIds().join(','),
+          sections_url: sectionsUrl.pathname + sectionsUrl.search,
+        });
 
-      const response = await fetch(Theme.routes.cart_update_url, {
-        ...fetchConfig('json', { body }),
-        signal: this.#abortController.signal,
-      });
+        const response = await fetch(Theme.routes.cart_update_url, {
+          ...fetchConfig('json', { body }),
+          signal: this.#abortController.signal,
+        });
 
-      const responseText = await response.text();
-      const data = JSON.parse(responseText);
+        const responseText = await response.text();
+        const data = JSON.parse(responseText);
 
-      resetShimmer(this);
+        resetShimmer(this);
 
-      if (data.errors) {
-        this.#showErrorMessage(data.errors);
-        if (this.dataset.sectionId) {
-          const url = new URL(window.location.href);
-          url.searchParams.set('page', this.currentPage.toString());
-          await sectionRenderer.renderSection(this.dataset.sectionId, { cache: false, url });
+        if (data.errors) {
+          this.#showErrorMessage(data.errors);
+          if (this.dataset.sectionId) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('page', this.currentPage.toString());
+            await sectionRenderer.renderSection(this.dataset.sectionId, { cache: false, url });
+          }
+        } else {
+          this.#updateSectionHTML(data);
+
+          const quantityAdded = quantity - currentCartQuantity;
+          if (quantityAdded > 0) {
+            this.#showSuccessMessage(quantityAdded);
+          }
+
+          document.dispatchEvent(
+            new CartAddEvent(data, this.id, {
+              source: 'quick-order-quantity',
+              variantId: variantId,
+              sections: data.sections,
+            })
+          );
         }
-      } else {
-        this.#updateSectionHTML(data);
-
-        const quantityAdded = quantity - currentCartQuantity;
-        if (quantityAdded > 0) {
-          this.#showSuccessMessage(quantityAdded);
-        }
-
-        document.dispatchEvent(
-          new CartAddEvent(data, this.id, {
-            source: 'quick-order-quantity',
-            variantId: variantId,
-            sections: data.sections,
-          })
-        );
-      }
+      });
     } catch (error) {
       if (error.name !== 'AbortError') {
         this.#enableQuickOrderListItems();

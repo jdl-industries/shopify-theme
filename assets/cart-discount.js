@@ -1,7 +1,7 @@
 import { Component } from '@theme/component';
 import { morphSection } from '@theme/section-renderer';
 import { DiscountUpdateEvent } from '@theme/events';
-import { fetchConfig } from '@theme/utilities';
+import { fetchConfig, queueCartMutation } from '@theme/utilities';
 import { cartPerformance } from '@theme/performance';
 
 /**
@@ -53,63 +53,65 @@ class CartDiscount extends Component {
     const abortController = this.#createAbortController();
 
     try {
-      const existingDiscounts = this.#existingDiscounts();
-      if (existingDiscounts.includes(discountCodeValue)) return;
+      await queueCartMutation(async () => {
+        const existingDiscounts = this.#existingDiscounts();
+        if (existingDiscounts.includes(discountCodeValue)) return;
 
-      cartDiscountError.classList.add('hidden');
-      cartDiscountErrorDiscountCode.classList.add('hidden');
-      cartDiscountErrorShipping.classList.add('hidden');
+        cartDiscountError.classList.add('hidden');
+        cartDiscountErrorDiscountCode.classList.add('hidden');
+        cartDiscountErrorShipping.classList.add('hidden');
 
-      const config = fetchConfig('json', {
-        body: JSON.stringify({
-          discount: [...existingDiscounts, discountCodeValue].join(','),
-          sections: [this.dataset.sectionId],
-        }),
-      });
+        const config = fetchConfig('json', {
+          body: JSON.stringify({
+            discount: [...existingDiscounts, discountCodeValue].join(','),
+            sections: [this.dataset.sectionId],
+          }),
+        });
 
-      const response = await fetch(Theme.routes.cart_update_url, {
-        ...config,
-        signal: abortController.signal,
-      });
+        const response = await fetch(Theme.routes.cart_update_url, {
+          ...config,
+          signal: abortController.signal,
+        });
 
-      const data = await response.json();
+        const data = await response.json();
 
-      if (
-        data.discount_codes.find((/** @type {{ code: string; applicable: boolean; }} */ discount) => {
-          return discount.code === discountCodeValue && discount.applicable === false;
-        })
-      ) {
-        discountCode.value = '';
-        this.#handleDiscountError('discount_code');
-        return;
-      }
-
-      const newHtml = data.sections[this.dataset.sectionId];
-      const parsedHtml = new DOMParser().parseFromString(newHtml, 'text/html');
-      const section = parsedHtml.getElementById(`shopify-section-${this.dataset.sectionId}`);
-      const discountCodes = section?.querySelectorAll('.cart-discount__pill') || [];
-      if (section) {
-        const codes = Array.from(discountCodes)
-          .map((element) => (element instanceof HTMLLIElement ? element.dataset.discountCode : null))
-          .filter(Boolean);
-        // Before morphing, we need to check if the shipping discount is applicable in the UI
-        // we check the liquid logic compared to the cart payload to assess whether we leveraged
-        // a valid shipping discount code.
         if (
-          codes.length === existingDiscounts.length &&
-          codes.every((/** @type {string} */ code) => existingDiscounts.includes(code)) &&
           data.discount_codes.find((/** @type {{ code: string; applicable: boolean; }} */ discount) => {
-            return discount.code === discountCodeValue && discount.applicable === true;
+            return discount.code === discountCodeValue && discount.applicable === false;
           })
         ) {
-          this.#handleDiscountError('shipping');
           discountCode.value = '';
+          this.#handleDiscountError('discount_code');
           return;
         }
-      }
 
-      document.dispatchEvent(new DiscountUpdateEvent(data, this.id));
-      morphSection(this.dataset.sectionId, newHtml);
+        const newHtml = data.sections[this.dataset.sectionId];
+        const parsedHtml = new DOMParser().parseFromString(newHtml, 'text/html');
+        const section = parsedHtml.getElementById(`shopify-section-${this.dataset.sectionId}`);
+        const discountCodes = section?.querySelectorAll('.cart-discount__pill') || [];
+        if (section) {
+          const codes = Array.from(discountCodes)
+            .map((element) => (element instanceof HTMLLIElement ? element.dataset.discountCode : null))
+            .filter(Boolean);
+          // Before morphing, we need to check if the shipping discount is applicable in the UI
+          // we check the liquid logic compared to the cart payload to assess whether we leveraged
+          // a valid shipping discount code.
+          if (
+            codes.length === existingDiscounts.length &&
+            codes.every((/** @type {string} */ code) => existingDiscounts.includes(code)) &&
+            data.discount_codes.find((/** @type {{ code: string; applicable: boolean; }} */ discount) => {
+              return discount.code === discountCodeValue && discount.applicable === true;
+            })
+          ) {
+            this.#handleDiscountError('shipping');
+            discountCode.value = '';
+            return;
+          }
+        }
+
+        document.dispatchEvent(new DiscountUpdateEvent(data, this.id));
+        morphSection(this.dataset.sectionId, newHtml);
+      });
     } catch (error) {
     } finally {
       this.#activeFetch = null;
@@ -149,19 +151,21 @@ class CartDiscount extends Component {
     const abortController = this.#createAbortController();
 
     try {
-      const config = fetchConfig('json', {
-        body: JSON.stringify({ discount: existingDiscounts.join(','), sections: [this.dataset.sectionId] }),
+      await queueCartMutation(async () => {
+        const config = fetchConfig('json', {
+          body: JSON.stringify({ discount: existingDiscounts.join(','), sections: [this.dataset.sectionId] }),
+        });
+
+        const response = await fetch(Theme.routes.cart_update_url, {
+          ...config,
+          signal: abortController.signal,
+        });
+
+        const data = await response.json();
+
+        document.dispatchEvent(new DiscountUpdateEvent(data, this.id));
+        morphSection(this.dataset.sectionId, data.sections[this.dataset.sectionId]);
       });
-
-      const response = await fetch(Theme.routes.cart_update_url, {
-        ...config,
-        signal: abortController.signal,
-      });
-
-      const data = await response.json();
-
-      document.dispatchEvent(new DiscountUpdateEvent(data, this.id));
-      morphSection(this.dataset.sectionId, data.sections[this.dataset.sectionId]);
     } catch (error) {
     } finally {
       this.#activeFetch = null;

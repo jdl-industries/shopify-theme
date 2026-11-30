@@ -102,16 +102,69 @@ export function morph(oldTree, newTree, options = MORPH_OPTIONS) {
     newTree = parsedNewTree;
   }
 
+  // Reordering a matched node via insertBefore/appendChild -- even back to
+  // its own visual spot -- is a remove+insert per the DOM spec. If that node
+  // is (or contains) a <dialog> shown via showModal(), this silently evicts
+  // it from the browser's top layer: it keeps its `open` attribute/property
+  // but stops matching `:modal`, which breaks any CSS relying on `:modal`
+  // (e.g. sizing meant to bypass `contain: layout` on an ancestor, as the
+  // cart drawer does to size against the viewport instead of the header).
+  // Capture which dialogs are modal beforehand so we can restore them.
+  const openModalDialogs = findOpenModalDialogs(oldTree);
+
   if (options.childrenOnly) {
     updateChildren(newTree, oldTree, options);
-    return oldTree;
+  } else {
+    if (newTree.nodeType === 11) {
+      throw new Error('newTree should have one root node (not a DocumentFragment)');
+    }
+
+    walk(newTree, oldTree, options);
   }
 
-  if (newTree.nodeType === 11) {
-    throw new Error('newTree should have one root node (not a DocumentFragment)');
-  }
+  restoreEvictedModalDialogs(openModalDialogs);
 
-  return walk(newTree, oldTree, options);
+  return oldTree;
+}
+
+/**
+ * Finds native <dialog> elements within (or equal to) `node` that are
+ * currently shown via showModal() and promoted to the browser's top layer.
+ * @param {Node} node
+ * @returns {HTMLDialogElement[]}
+ */
+function findOpenModalDialogs(node) {
+  if (!(node instanceof Element)) return [];
+
+  /** @type {HTMLDialogElement[]} */
+  const dialogs = [];
+  if (node instanceof HTMLDialogElement && node.matches(':modal')) dialogs.push(node);
+  for (const dialog of node.querySelectorAll('dialog:modal')) {
+    dialogs.push(/** @type {HTMLDialogElement} */ (dialog));
+  }
+  return dialogs;
+}
+
+/**
+ * Re-promotes <dialog> elements that morph evicted from the top layer back
+ * to `:modal`. This is synchronous and makes no visible change -- the dialog
+ * was never actually closed, so there's no animation or content change to
+ * account for. Focus is preserved in case showModal() would otherwise move
+ * it (e.g. onto the dialog itself).
+ * @param {HTMLDialogElement[]} dialogs
+ */
+function restoreEvictedModalDialogs(dialogs) {
+  for (const dialog of dialogs) {
+    if (!dialog.isConnected || !dialog.open || dialog.matches(':modal')) continue;
+
+    const previouslyFocused = document.activeElement;
+    dialog.removeAttribute('open');
+    dialog.showModal();
+
+    if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) {
+      previouslyFocused.focus({ preventScroll: true });
+    }
+  }
 }
 
 /**

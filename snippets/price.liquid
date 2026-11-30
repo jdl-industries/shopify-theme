@@ -27,6 +27,7 @@
   assign has_volume_pricing = null
   assign price_min = null
   assign price_max = null
+  assign has_tiered_pricing_note = false
 
   # For product cards (collection/search pages), calculate min/max across all variants
   # For product pages, only use the selected variant's pricing
@@ -47,6 +48,20 @@
       assign price_max = selected_variant.price
     endif
   endif
+
+  # Fallback: the tiered-pricing app's variant metafield is a discount, not a
+  # catalog, so there's no reliable price_min/price_max range to compute here
+  # (that would mean evaluating every variant's rules against an unknown
+  # buyer). Just surface that quantity discounts exist; the actual break
+  # chart is rendered on the product page.
+  unless has_volume_pricing
+    assign tiered_discount = selected_variant.metafields.tiered_pricing.rules.value.discounts.first
+    assign tiered_discount_type = tiered_discount.discountType
+    assign valid_discount_types = 'percentage,amount_off,fixed_price' | split: ','
+    if tiered_discount.breaks.size > 0 and valid_discount_types contains tiered_discount_type
+      assign has_tiered_pricing_note = true
+    endif
+  endunless
 
   # Determine if currency code should be shown
   assign use_currency = false
@@ -121,6 +136,6 @@
     {% render 'unit-price', price: unit_price, measurement: selected_variant.unit_price_measurement %}
   {%- endif -%}
 </div>
-{%- if has_volume_pricing -%}
+{%- if has_volume_pricing or has_tiered_pricing_note -%}
   <small class="volume-pricing-note">{{ 'content.volume_pricing_available' | t }}</small>
 {%- endif -%}
